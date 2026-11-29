@@ -1,0 +1,146 @@
+name: Release Tool
+
+on:
+  push:
+    tags:
+      - '*-v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tool:
+        description: 'Tool directory name under tools/ (e.g. antigravity-proxy)'
+        required: true
+        type: string
+      version:
+        description: 'Version string without leading v (e.g. 1.0.0-test)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Parse tool and version
+        id: meta
+        env:
+          INPUT_TOOL: ${{ inputs.tool }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+              $tool = $env:INPUT_TOOL.Trim()
+              $version = $env:INPUT_VERSION.Trim()
+              if ($tool -notmatch '^[a-z0-9][a-z0-9-]*$') {
+                  throw "Invalid tool name: '$tool'"
+              }
+              if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+                  throw "Invalid semver version: '$version'"
+              }
+              $tag = "$tool-v$version"
+          }
+          else {
+              $tag = $env:GITHUB_REF_NAME
+              if ($tag -notmatch '^(?<tool>[a-z0-9][a-z0-9-]*)-v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+                  throw "Tag '$tag' does not match expected format '<tool>-v<semver>'."
+              }
+              $tool = $Matches['tool']
+              $version = $Matches['version']
+          }
+
+          $buildScript = Join-Path $PWD "tools/$tool/build.ps1"
+          if (-not (Test-Path $buildScript)) {
+              throw "Build script not found: $buildScript"
+          }
+
+          $zipName = "$tool-$version.zip"
+          $isPrerelease = ($version -match '-').ToString().ToLowerInvariant()
+
+          @(
+              "tool=$tool"
+              "version=$version"
+              "tag=$tag"
+              "zip_name=$zipName"
+              "prerelease=$isPrerelease"
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+          Write-Host "Tool       : $tool"
+          Write-Host "Version    : $version"
+          Write-Host "Tag        : $tag"
+          Write-Host "Zip        : $zipName"
+          Write-Host "Prerelease : $isPrerelease"
+
+      - name: Build and stage
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tool = '${{ steps.meta.outputs.tool }}'
+          $version = '${{ steps.meta.outputs.version }}'
+          $stageDir = Join-Path $PWD "dist/$tool"
+
+          if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+          & (Join-Path $PWD "tools/$tool/build.ps1") -Version $version -OutDir $stageDir
+
+          $files = Get-ChildItem -Path $stageDir -Recurse -File
+          if (-not $files) {
+              throw "Build produced no files in $stageDir"
+          }
+          Write-Host "Staged files:"
+          $files | ForEach-Object { Write-Host "  $($_.FullName.Substring($stageDir.Length + 1))" }
+
+      - name: Package zip and checksums
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+          $tool = '${{ steps.meta.outputs.tool }}'
+          $zipName = '${{ steps.meta.outputs.zip_name }}'
+          $stageDir = Join-Path $PWD "dist/$tool"
+          $releaseDir = Join-Path $PWD 'release'
+
+          if (Test-Path $releaseDir) { Remove-Item $releaseDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+
+          $zipPath = Join-Path $releaseDir $zipName
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+              $stageDir,
+              $zipPath,
+              [System.IO.Compression.CompressionLevel]::Optimal,
+              $false
+          )
+
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumLine = "$hash  $zipName`n"
+          $checksumPath = Join-Path $releaseDir 'checksums.txt'
+          [System.IO.File]::WriteAllText($checksumPath, $checksumLine, [System.Text.UTF8Encoding]::new($false))
+
+          Write-Host "Created: $zipPath"
+          Write-Host "SHA256 : $hash"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.tool }}-${{ steps.meta.outputs.version }}
+          path: |
+            release/${{ steps.meta.outputs.zip_name }}
+            release/checksums.txt
+          retention-days: 7
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.meta.outputs.tool }} v${{ steps.meta.outputs.version }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            release/${{ steps.meta.outputs.zip_name }}
+            release/checksums.txt

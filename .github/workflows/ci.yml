@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/**'
+      - '.github/workflows/**'
+  pull_request:
+    paths:
+      - 'tools/**'
+      - '.github/workflows/**'
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate PowerShell scripts
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $psFiles = Get-ChildItem -Path 'tools' -Filter '*.ps1' -Recurse -File
+          if (-not $psFiles) {
+              Write-Host 'No PowerShell scripts found under tools/.'
+              exit 0
+          }
+
+          $failed = $false
+          foreach ($file in $psFiles) {
+              $tokens = $null
+              $errors = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+              if ($errors -and $errors.Count -gt 0) {
+                  $failed = $true
+                  foreach ($err in $errors) {
+                      Write-Error ("{0}:{1}:{2}: {3}" -f $file.FullName, $err.Extent.StartLineNumber, $err.Extent.StartColumnNumber, $err.Message)
+                  }
+              }
+
+              # Check UTF-8 BOM for scripts with non-ASCII chars (Windows PowerShell 5.1 compatibility)
+              $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+              $hasNonAscii = $false
+              foreach ($b in $bytes) {
+                  if ($b -ge 0x80) { $hasNonAscii = $true; break }
+              }
+              $hasUtf8Bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+              if ($hasNonAscii -and -not $hasUtf8Bom) {
+                  $failed = $true
+                  Write-Error "Script contains non-ASCII characters without UTF-8 BOM (breaks Windows PowerShell 5.1): $($file.FullName)"
+              }
+          }
+
+          if ($failed) { exit 1 }
+          Write-Host "Validated $($psFiles.Count) PowerShell script(s)."
+
+      - name: Build all tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $builders = Get-ChildItem -Path 'tools' -Directory | ForEach-Object {
+              $script = Join-Path $_.FullName 'build.ps1'
+              if (Test-Path $script) {
+                  [pscustomobject]@{ Name = $_.Name; Script = $script }
+              }
+          }
+
+          if (-not $builders) {
+              Write-Host 'No tools with build.ps1 found.'
+              exit 0
+          }
+
+          foreach ($tool in $builders) {
+              Write-Host "::group::Build $($tool.Name)"
+              $outDir = Join-Path $PWD "dist/$($tool.Name)"
+              if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
+              & $tool.Script -Version '0.0.0-ci' -OutDir $outDir
+              $items = Get-ChildItem -Path $outDir -Recurse -File
+              if (-not $items) {
+                  throw "Build produced no files for $($tool.Name)"
+              }
+              Write-Host "Staged $($items.Count) file(s) for $($tool.Name)."
+              Write-Host "::endgroup::"
+          }
