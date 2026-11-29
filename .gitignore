@@ -1,6 +1,18 @@
+# Build & release outputs
+dist/
+release/
+*.exe
+*.pdb
+*.zip
 
-#
+# Runtime data (when testing tools locally)
+tools/*/data/
+
+# Dependencies & secrets
 **/node_modules
-
-#
 **/.env
+
+# Local scratch & OS artifacts
+temp/
+.DS_Store
+Thumbs.db
