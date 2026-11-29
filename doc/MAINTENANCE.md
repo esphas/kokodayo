@@ -79,11 +79,11 @@ scoop install esphas/<tool>
 1. **`checkver`（免 API 限流且抗分页）**：
    ```json
    "checkver": {
-       "url": "https://github.com/esphas/kokodayo/releases?q=<tool>-v",
+       "url": "https://github.com/esphas/kokodayo/releases?q=<tool>",
        "regex": "releases/tag/<tool>-v([\\d.]+)\""
    }
    ```
-   - 走网页检索端点无需 GitHub API Token，且服务端按 `<tool>-v` 过滤，避免多工具发版后 `/tags` 第一页（仅 10 条）分页漏检。
+   - 走网页检索端点无需 GitHub API Token，且服务端按 `<tool>` 过滤（注意不带 `-v`，因 GitHub 检索按词匹配 Release 标题 `<tool> v<version>`），避免多工具发版后 `/tags` 第一页（仅 10 条）分页漏检。
    - 末尾锚定双引号 `"`，不会误抓带 `-rc.1` 等后缀的预发布版本。
 2. **`autoupdate`**：
    ```json

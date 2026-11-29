@@ -132,7 +132,7 @@ scoop uninstall -p antigravity-proxy   # 自动还原快捷方式并清除持久
         "After Antigravity updates, run 'antigravity-proxy repair' (or click 'Antigravity Proxy Repair' in Start Menu)."
     ],
     "checkver": {
-        "url": "https://github.com/esphas/kokodayo/releases?q=antigravity-proxy-v",
+        "url": "https://github.com/esphas/kokodayo/releases?q=antigravity-proxy",
         "regex": "releases/tag/antigravity-proxy-v([\\d.]+)\""
     },
     "autoupdate": {
